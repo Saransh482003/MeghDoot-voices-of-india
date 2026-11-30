@@ -1,9 +1,16 @@
+import os
+import uuid
 import base64
 import tempfile
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+import httpx
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from twilio.rest import Client as TwilioClient
+from twilio.twiml.voice_response import VoiceResponse
 
 from app.graph_store import Neo4jGraphStore
 from app.router import load_all_schemas, route_to_schema
@@ -20,27 +27,32 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+AUDIO_DIR = Path(__file__).resolve().parent.parent / "generated_audio"
+AUDIO_DIR.mkdir(exist_ok=True)
+app.mount("/audio", StaticFiles(directory=str(AUDIO_DIR)), name="audio")
+
 graph = Neo4jGraphStore()
 graph.seed_scheme_graph()
 SCHEMAS = load_all_schemas()
 
-# Active call state per phone number
 SESSIONS: dict[str, dict] = {}
 
-class StartSessionRequest(BaseModel):
+
+class CallbackRequest(BaseModel):
     phone: str
-    schema_id: str | None = None
 
 
 class SwitchSchemaRequest(BaseModel):
     phone: str
     schema_id: str
 
+
 def normalize_phone(raw: str) -> str:
     digits = "".join(ch for ch in str(raw) if ch.isdigit())
     if len(digits) == 10:
         return f"+91{digits}"
     return f"+{digits}" if digits and not str(raw).startswith("+") else str(raw).strip()
+
 
 def compute_ready(schema: dict | None, profile: dict) -> bool:
     if not schema:
@@ -49,57 +61,80 @@ def compute_ready(schema: dict | None, profile: dict) -> bool:
     return all(k in profile for k in req)
 
 
+def get_public_base_url(request: Request) -> str:
+    """Use Render's public HTTPS URL in production, or forwarded host locally."""
+    env_url = os.getenv("RENDER_EXTERNAL_URL")
+    if env_url:
+        return env_url.rstrip("/")
+    proto = request.headers.get("x-forwarded-proto", "https")
+    host = request.headers.get("host", request.url.netloc)
+    return f"{proto}://{host}".rstrip("/")
+
+
+def save_tts_file(text: str, lang: str) -> str:
+    wav_bytes = synthesize_speech(text, lang)
+    fname = f"{uuid.uuid4().hex}.wav"
+    (AUDIO_DIR / fname).write_bytes(wav_bytes)
+    return fname
+
+
+def new_session_dict(greeting: str) -> dict:
+    return {
+        "status": "LIVE",
+        "schema_id": None,
+        "language_code": "unknown",
+        "last_ai_reply": greeting,
+        "messages": [{"sender": "Kavya • Meghdoot AI", "text": greeting, "isAi": True}],
+        "submitted_receipt": None,
+    }
+
+
+def build_greeting(profile: dict) -> str:
+    name = profile.get("user.full_name")
+    if name:
+        return (
+            f"नमस्ते {name} जी! मैं मेघदूत एआई से काव्या बोल रही हूँ। "
+            "आपकी पिछली जानकारी सुरक्षित है। आज आप किस योजना या कॉलेज फॉर्म के लिए मदद चाहते हैं?"
+        )
+    return (
+        "नमस्ते! मैं मेघदूत एआई से काव्या बोल रही हूँ। "
+        "आप किस सरकारी योजना, छात्रवृत्ति या यूनिवर्सिटी फॉर्म को भरना चाहते हैं?"
+    )
+
+
+# ---------------- DASHBOARD & PARTNER API ROUTES ---------------- #
+
+@app.get("/")
+def health():
+    return {"status": "ok", "service": "Meghdoot AI"}
+
+
 @app.get("/api/schemas")
 def list_schemas():
     return {"schemas": list(SCHEMAS.values())}
 
-@app.get("/api/graph/{phone}")
-def get_graph(phone: str):
-    phone = normalize_phone(phone)
-    return {
-        "phone": phone,
-        "profile": graph.get_active_profile(phone),
-        "family_benefits": graph.discover_family_benefits(phone),
-        "graph": graph.get_visual_graph(phone),
-    }
 
-@app.post("/api/session/start")
-def start_session(req: StartSessionRequest):
-    phone = normalize_phone(req.phone)
-    profile = graph.get_active_profile(phone)
-    family_benefits = graph.discover_family_benefits(phone)
-    name = profile.get("user.full_name")
+@app.get("/api/calls")
+def list_live_calls():
+    """Polled by the React dashboard every 1.5s to render live calls, forms, and Neo4j graph."""
+    calls = []
+    for phone, sess in reversed(list(SESSIONS.items())):
+        schema = SCHEMAS.get(sess.get("schema_id"))
+        profile = graph.get_active_profile(phone)
+        calls.append({
+            "phone": phone,
+            "status": sess.get("status", "LIVE"),
+            "language_code": sess.get("language_code", "hi-IN"),
+            "messages": sess.get("messages", []),
+            "active_schema": schema,
+            "profile": profile,
+            "family_benefits": graph.discover_family_benefits(phone),
+            "ready_to_submit": compute_ready(schema, profile),
+            "submitted_receipt": sess.get("submitted_receipt"),
+            "graph": graph.get_visual_graph(phone),
+        })
+    return {"calls": calls}
 
-    if name:
-        greeting = (
-            f"नमस्ते {name} जी! मैं मेघदूत एआई से काव्या बोल रही हूँ। "
-            "आपकी पिछली जानकारी सुरक्षित है। आज आप किस योजना या कॉलेज फॉर्म के लिए मदद चाहते हैं?"
-        )
-    else:
-        greeting = (
-            "नमस्ते! मैं मेघदूत एआई से काव्या बोल रही हूँ। "
-            "आप किस सरकारी योजना, छात्रवृत्ति या यूनिवर्सिटी फॉर्म को भरना चाहते हैं?"
-        )
-
-    SESSIONS[phone] = {
-        "schema_id": req.schema_id,
-        "language_code": "unknown",
-        "last_ai_reply": greeting,
-    }
-
-    audio_b64 = base64.b64encode(synthesize_speech(greeting, "hi-IN")).decode("utf-8")
-    active_schema = SCHEMAS.get(req.schema_id) if req.schema_id else None
-
-    return {
-        "phone": phone,
-        "greeting": greeting,
-        "audio_base64": audio_b64,
-        "active_schema": active_schema,
-        "profile": profile,
-        "family_benefits": family_benefits,
-        "ready_to_submit": compute_ready(active_schema, profile),
-        "graph": graph.get_visual_graph(phone),
-    }
 
 @app.post("/api/session/switch-schema")
 def switch_schema(req: SwitchSchemaRequest):
@@ -107,99 +142,151 @@ def switch_schema(req: SwitchSchemaRequest):
     if req.schema_id not in SCHEMAS:
         raise HTTPException(status_code=404, detail="Schema not found")
 
-    session = SESSIONS.setdefault(
-        phone, {"schema_id": None, "language_code": "hi-IN", "last_ai_reply": ""}
-    )
-    session["schema_id"] = req.schema_id
+    sess = SESSIONS.setdefault(phone, new_session_dict(""))
+    sess["schema_id"] = req.schema_id
     schema = SCHEMAS[req.schema_id]
     profile = graph.get_active_profile(phone)
-    ready = compute_ready(schema, profile)
 
     return {
         "phone": phone,
         "active_schema": schema,
         "profile": profile,
         "family_benefits": graph.discover_family_benefits(phone),
-        "ready_to_submit": ready,
+        "ready_to_submit": compute_ready(schema, profile),
         "graph": graph.get_visual_graph(phone),
     }
 
-@app.post("/api/session/turn")
-async def voice_turn(phone: str = Form(...), audio: UploadFile = File(...)):
-    phone = normalize_phone(phone)
-    session = SESSIONS.setdefault(
-        phone, {"schema_id": None, "language_code": "unknown", "last_ai_reply": ""}
-    )
 
-    # Save uploaded browser/phone audio to a temp file
-    suffix = Path(audio.filename or "audio.webm").suffix or ".wav"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(await audio.read())
+@app.post("/api/partner-portal/submit/{schema_id}")
+def submit_form_manual(schema_id: str, phone: str):
+    phone = normalize_phone(phone)
+    if schema_id not in SCHEMAS:
+        raise HTTPException(status_code=404, detail="Schema not found")
+    schema = SCHEMAS[schema_id]
+    receipt = graph.record_submission(phone, schema["id"], schema["title"])
+    if phone in SESSIONS:
+        SESSIONS[phone]["submitted_receipt"] = receipt
+        SESSIONS[phone]["status"] = "SUBMITTED"
+    return {
+        "status": "accepted_by_partner_portal",
+        "receipt": receipt,
+        "graph": graph.get_visual_graph(phone),
+    }
+
+
+# ---------------- TWILIO TELEPHONY (INBOUND + ZERO-ISD CALLBACK) ---------------- #
+
+@app.post("/twilio/call-me")
+def trigger_callback(req: CallbackRequest, request: Request):
+    """Outbound callback to any verified +91 number (zero ISD charge for the citizen)."""
+    phone = normalize_phone(req.phone)
+    base_url = get_public_base_url(request)
+
+    twilio_client = TwilioClient(
+        os.getenv("TWILIO_ACCOUNT_SID"),
+        os.getenv("TWILIO_AUTH_TOKEN"),
+    )
+    call = twilio_client.calls.create(
+        to=phone,
+        from_=os.getenv("TWILIO_PHONE_NUMBER"),
+        url=f"{base_url}/twilio/voice?caller_phone={phone}",
+        method="POST",
+    )
+    return {"status": "ringing", "call_sid": call.sid, "phone": phone}
+
+
+@app.post("/twilio/voice")
+async def twilio_incoming_call(request: Request):
+    """Handles both inbound calls and outbound /twilio/call-me callbacks."""
+    form = await request.form()
+    raw_phone = request.query_params.get("caller_phone") or form.get("From", "+910000000000")
+    phone = normalize_phone(raw_phone)
+    base_url = get_public_base_url(request)
+
+    profile = graph.get_active_profile(phone)
+    greeting = build_greeting(profile)
+    SESSIONS[phone] = new_session_dict(greeting)
+
+    wav_name = save_tts_file(greeting, "hi-IN")
+    vr = VoiceResponse()
+    vr.play(f"{base_url}/audio/{wav_name}")
+    vr.record(
+        action=f"{base_url}/twilio/turn?phone={phone}",
+        method="POST",
+        timeout=2,
+        play_beep=True,
+    )
+    return Response(content=str(vr), media_type="application/xml")
+
+
+@app.post("/twilio/turn")
+async def twilio_voice_turn(request: Request, phone: str):
+    """Processes each recorded caller turn from Twilio, updates Neo4j, and replies by voice."""
+    phone = normalize_phone(phone)
+    form = await request.form()
+    recording_url = form.get("RecordingUrl")
+    base_url = get_public_base_url(request)
+
+    sess = SESSIONS.setdefault(phone, new_session_dict(""))
+
+    async with httpx.AsyncClient() as http:
+        r = await http.get(
+            f"{recording_url}.wav",
+            auth=(os.getenv("TWILIO_ACCOUNT_SID"), os.getenv("TWILIO_AUTH_TOKEN")),
+            follow_redirects=True,
+        )
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
+        tmp.write(r.content)
         tmp_path = tmp.name
 
     try:
-        stt = transcribe_audio(tmp_path, language_code=session["language_code"])
+        stt = transcribe_audio(tmp_path, language_code=sess["language_code"])
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
     transcript = (stt.get("transcription") or stt.get("transcript") or "").strip()
     detected_lang = stt.get("language_code") or "hi-IN"
 
-    # Sticky language lock after first substantive utterance (3+ words)
-    if session["language_code"] == "unknown" and len(transcript.split()) >= 3:
-        session["language_code"] = detected_lang
-    active_lang = session["language_code"] if session["language_code"] != "unknown" else detected_lang
+    if sess["language_code"] == "unknown" and len(transcript.split()) >= 3:
+        sess["language_code"] = detected_lang
+    active_lang = sess["language_code"] if sess["language_code"] != "unknown" else detected_lang
 
+    vr = VoiceResponse()
+    if not transcript:
+        wav_name = save_tts_file("माफ़ कीजिए, आवाज़ साफ नहीं आई। कृपया दोबारा बोलिए।", active_lang)
+        vr.play(f"{base_url}/audio/{wav_name}")
+        vr.record(action=f"{base_url}/twilio/turn?phone={phone}", method="POST", timeout=2, play_beep=True)
+        return Response(content=str(vr), media_type="application/xml")
+
+    sess["messages"].append({"sender": f"Caller ({active_lang})", "text": transcript, "isAi": False})
+
+    # Route to matching schema on first turn
+    if not sess["schema_id"]:
+        route = route_to_schema(transcript, active_lang, SCHEMAS)
+        if not route.schema_id or route.schema_id not in SCHEMAS:
+            reply_text = route.reply_if_unmatched
+            sess["last_ai_reply"] = reply_text
+            sess["messages"].append({"sender": "Kavya • Meghdoot AI", "text": reply_text, "isAi": True})
+            wav_name = save_tts_file(reply_text, active_lang)
+            vr.play(f"{base_url}/audio/{wav_name}")
+            vr.record(action=f"{base_url}/twilio/turn?phone={phone}", method="POST", timeout=2, play_beep=True)
+            return Response(content=str(vr), media_type="application/xml")
+        sess["schema_id"] = route.schema_id
+
+    schema = SCHEMAS[sess["schema_id"]]
     profile = graph.get_active_profile(phone)
     family_benefits = graph.discover_family_benefits(phone)
 
-    if not transcript:
-        return {
-            "transcript": "",
-            "reply_to_user": "",
-            "audio_base64": None,
-            "active_schema": SCHEMAS.get(session["schema_id"]),
-            "profile": profile,
-            "family_benefits": family_benefits,
-            "ready_to_submit": compute_ready(SCHEMAS.get(session["schema_id"]), profile),
-            "submitted_receipt": None,
-            "graph": graph.get_visual_graph(phone),
-        }
-
-    # Step A: Auto-route to the right schema if none is active yet
-    if not session["schema_id"]:
-        route = route_to_schema(transcript, active_lang, SCHEMAS)
-        if not route.schema_id or route.schema_id not in SCHEMAS:
-            reply = route.reply_if_unmatched
-            session["last_ai_reply"] = reply
-            audio_b64 = base64.b64encode(synthesize_speech(reply, active_lang)).decode("utf-8")
-            return {
-                "transcript": transcript,
-                "language_code": active_lang,
-                "reply_to_user": reply,
-                "audio_base64": audio_b64,
-                "active_schema": None,
-                "profile": profile,
-                "family_benefits": family_benefits,
-                "ready_to_submit": False,
-                "submitted_receipt": None,
-                "graph": graph.get_visual_graph(phone),
-            }
-        session["schema_id"] = route.schema_id
-
-    schema = SCHEMAS[session["schema_id"]]
-
-    # Step B: Extract fields & generate spoken reply
     result = extract_form_fields(
         transcript=transcript,
         language_code=active_lang,
         form_schema=schema,
         known_profile=profile,
         family_benefits=family_benefits,
-        last_ai_reply=session["last_ai_reply"],
+        last_ai_reply=sess["last_ai_reply"],
     )
 
-    # Step C: Persist facts to Neo4j + auto-link father's phone if spoken
     for fact in result.extracted_facts:
         val = normalize_phone(fact.value) if fact.key == "user.father_phone" else fact.value
         graph.upsert_fact(phone, fact.key, val)
@@ -211,48 +298,29 @@ async def voice_turn(phone: str = Form(...), audio: UploadFile = File(...)):
         if fam.phone:
             graph.link_family(phone, normalize_phone(fam.phone), relation=fam.relation)
 
-    # Re-check family benefits right after linking!
     new_family_benefits = graph.discover_family_benefits(phone)
     reply_text = result.reply_to_user
-
-    # If a NEW family benefit was just unlocked on this turn, append an alert in Hindi!
     if new_family_benefits and not family_benefits:
         b = new_family_benefits[0]
         reply_text += (
             f" खुशखबरी! आपके परिवार के पीएम किसान रिकॉर्ड के कारण आप "
-            f"{b['unlocked_scheme_title']} के लिए भी पात्र हैं—इसमें आपकी फीस माफ़ हो सकती है।"
+            f"{b['unlocked_scheme_title']} के लिए भी पात्र हैं।"
         )
-    family_benefits = new_family_benefits
 
     ready = compute_ready(schema, profile)
-    receipt = None
     if ready and result.user_confirmed_submit:
-        receipt = graph.record_submission(phone, schema["id"], schema["title"])
+        sess["submitted_receipt"] = graph.record_submission(phone, schema["id"], schema["title"])
+        sess["status"] = "SUBMITTED"
 
-    session["last_ai_reply"] = reply_text
-    audio_b64 = base64.b64encode(synthesize_speech(reply_text, active_lang)).decode("utf-8")
+    sess["last_ai_reply"] = reply_text
+    sess["messages"].append({"sender": "Kavya • Meghdoot AI", "text": reply_text, "isAi": True})
+    wav_name = save_tts_file(reply_text, active_lang)
+    vr.play(f"{base_url}/audio/{wav_name}")
 
-    return {
-        "transcript": transcript,
-        "language_code": active_lang,
-        "extracted_facts": [f.model_dump() for f in result.extracted_facts],
-        "reply_to_user": reply_text,
-        "audio_base64": audio_b64,
-        "active_schema": schema,
-        "profile": profile,
-        "family_benefits": family_benefits,
-        "ready_to_submit": ready,
-        "should_end_session": result.should_end_session,
-        "submitted_receipt": receipt,
-        "graph": graph.get_visual_graph(phone),
-    }
+    if sess["submitted_receipt"] or result.should_end_session:
+        sess["status"] = "COMPLETED"
+        vr.hangup()
+    else:
+        vr.record(action=f"{base_url}/twilio/turn?phone={phone}", method="POST", timeout=2, play_beep=True)
 
-@app.post("/api/partner-portal/submit/{schema_id}")
-def submit_form_manual(schema_id: str, phone: str):
-    """Manual button submit endpoint simulating an official API Setu partner portal."""
-    phone = normalize_phone(phone)
-    if schema_id not in SCHEMAS:
-        raise HTTPException(status_code=404, detail="Schema not found")
-    schema = SCHEMAS[schema_id]
-    receipt = graph.record_submission(phone, schema["id"], schema["title"])
-    return {"status": "accepted_by_partner_portal", "receipt": receipt, "graph": graph.get_visual_graph(phone)}
+    return Response(content=str(vr), media_type="application/xml")
