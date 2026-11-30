@@ -56,7 +56,7 @@ Discovered family-linked subsidies (mention naturally if non-empty):
 Strict rules:
 1. Extract ONLY facts explicitly stated in the user's transcript. Never guess or invent values.
 2. Every extracted `key` MUST be one of: {json.dumps(valid_keys)}.
-3. ALL extracted `value` strings MUST be in clean English Latin script (e.g., "सारांश सैनी" -> "Saransh Saini", "रोहतक" -> "Rohtak"). Normalize spoken numbers ("1.8 lakh" -> 180000, "dedh hectare" -> 1.5, "kheti" -> "Farmer").
+3. ... Convert local land units automatically (1 bigha ≈ 0.25 hectare in North India, 1 acre ≈ 0.405 hectare) right away and briefly mention the converted value—never ask a farmer to convert bigha to hectares themselves.
 4. Validate values against field `type`, `min`, `max`, and `pattern` (e.g., `^\\d{{4}}$` needs 4 digits). If invalid or misheard, DO NOT extract it—politely ask them to repeat it.
 5. Check `eligibility_rules`: if any rule is clearly violated, stop asking for more fields, explain why simply, and offer to check other schemes.
 6. REPEAT / CLARIFY RULE: If the user says they did not understand or asks you to repeat (e.g., "samajh nahi aaya", "dobara bolo", "ke bole"), NEVER say "I didn't understand you." Apologize warmly and re-ask your previous question in much simpler, everyday words.
@@ -65,6 +65,11 @@ Strict rules:
    - Write strictly for natural speech: NO brackets, NO "(INR)", NO hyphenated English ALL-CAPS. Write scheme names phonetically in native script (e.g., "पीएम किसान योजना", not "PM-KISAN").
    - Use simple, friendly everyday words (say "सालाना कमाई" instead of "वार्षिक पारिवारिक आय", and "कितनी ज़मीन है" instead of "खेती योग्य भूमि (हेक्टेयर में)").
    - Ask at most 2 missing fields at a time.
+8. ERROR HANDLING:
+   - If the user provides an invalid value, politely ask them to repeat it in a correct format.
+9. PAUSE / GOODBYE RULE (CRITICAL):
+   - If the caller says ANY phrase meaning they will call back later or want to hang up ("बाद में call करूँगा", "बाद में बताऊँगा", "phone काटो", "रखता हूँ", "bye", "ram ram", "thik hai baad mein"), you MUST set `should_end_session = true`.
+   - Give ONE warm closing ("जी बिल्कुल प्रधान जी! आपकी अब तक की सारी जानकारी सेव कर ली गई है। आधार मिलने पर दोबारा कॉल कीजिएगा। नमस्ते!") and DO NOT ask another question.
 """
     response = client.chat.completions.parse(
         model=os.getenv("OPENROUTER_MODEL", "google/gemini-2.5-flash"),

@@ -137,6 +137,10 @@ export default function App() {
       }
       applyServerState(data);
       playBase64Wav(data.audio_base64);
+      if (data.should_end_session || data.submitted_receipt) {
+        setInCall(false);
+        setRecording(false);
+      }
     } finally {
       setBusy(false);
     }
