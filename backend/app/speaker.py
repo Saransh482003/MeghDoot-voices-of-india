@@ -21,7 +21,7 @@ def synthesize_speech(
     lang = language_code if language_code in SUPPORTED_TTS_LANGS else "hi-IN"
     response = client.text_to_speech.convert(
         text=text,
-        target_language_code=lang,
+        language_code=lang,
         model="bulbul:v4-flash",
         speaker=speaker,
         pace=0.95,
