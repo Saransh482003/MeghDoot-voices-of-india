@@ -196,9 +196,9 @@
 }
 
 .msg-user {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #064e3b;
   align-self: flex-end;
   border-bottom-right-radius: 4px;
 }
@@ -279,7 +279,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #2563eb;
+  color: #059669;
 }
 
 .form-heading {
@@ -335,9 +335,11 @@
   margin-top: 12px;
   width: 100%;
   padding: 11px;
-  background: #16a34a;
+  background: var(--jade-gradient);
   color: #ffffff;
+  box-shadow: var(--jade-shadow);
 }
+
 .btn-submit:disabled {
   background: #e2e8f0;
   color: #64748b;
@@ -377,4 +379,217 @@
   border-radius: 12px;
   overflow: hidden;
   position: relative;
+}
+:root {
+  --jade-deep: #064e3b;
+  --jade-primary: #059669;
+  --jade-sunlit: #10b981;
+  --jade-glint: #34d399;
+  --jade-tint: #ecfdf5;
+  --jade-border: #a7f3d0;
+  --jade-gradient: linear-gradient(135deg, #047857 0%, #059669 48%, #10b981 100%);
+  --jade-shadow: 0 8px 22px -6px rgba(5, 150, 105, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+body {
+  background: radial-gradient(circle at top right, #ecfdf5 0%, #f4fbf8 45%, #f8fafc 100%);
+  color: #0f172a;
+}
+
+/* Luminous Jade Brand Badge & Primary Buttons */
+.brand-badge {
+  background: var(--jade-gradient);
+  box-shadow: var(--jade-shadow);
+  color: #ffffff;
+}
+
+.btn-jade,
+.btn-dial {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--jade-gradient);
+  color: #ffffff;
+  border: 1px solid #047857;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: var(--jade-shadow);
+  transition: transform 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-jade:hover,
+.btn-dial:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px -6px rgba(16, 185, 129, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.btn-jade-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #ffffff;
+  color: var(--jade-deep);
+  border: 1px solid var(--jade-border);
+  border-radius: 10px;
+  padding: 8px 13px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-jade-outline:hover {
+  background: var(--jade-tint);
+  border-color: var(--jade-sunlit);
+}
+
+.btn-jade-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--jade-deep);
+  border: none;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 6px 2px;
+}
+
+.btn-jade-ghost:hover {
+  color: var(--jade-primary);
+}
+
+.panel {
+  background: #ffffff;
+  border: 1px solid #d1fae5;
+  box-shadow: 0 4px 18px -6px rgba(6, 78, 59, 0.08);
+}
+
+.status-pill.live {
+  background: var(--jade-tint);
+  color: var(--jade-deep);
+  border: 1px solid var(--jade-border);
+}
+
+/* About the Developer Page */
+.about-wrap {
+  max-width: 980px;
+  margin: 24px auto;
+  padding: 0 20px 40px;
+}
+
+.about-back {
+  margin-bottom: 16px;
+}
+
+.about-hero {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  background: linear-gradient(135deg, #ffffff 0%, #f0fdf7 100%);
+  border: 1px solid var(--jade-border);
+  border-radius: 18px;
+  padding: 28px;
+  box-shadow: 0 12px 30px -12px rgba(5, 150, 105, 0.2);
+}
+
+.about-avatar {
+  width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+  border-radius: 18px;
+  background: var(--jade-gradient);
+  box-shadow: var(--jade-shadow);
+  color: #ffffff;
+  font-size: 1.5rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jade-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--jade-tint);
+  border: 1px solid var(--jade-border);
+  color: var(--jade-deep);
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.about-hero-text h2 {
+  margin: 0 0 4px;
+  font-size: 1.65rem;
+  color: var(--jade-deep);
+}
+
+.about-role {
+  margin: 0 0 12px;
+  font-weight: 600;
+  color: var(--jade-primary);
+  font-size: 0.95rem;
+}
+
+.about-bio {
+  margin: 0 0 18px;
+  color: #334155;
+  line-height: 1.6;
+  font-size: 0.94rem;
+}
+
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.about-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.about-card {
+  background: #ffffff;
+  border: 1px solid #d1fae5;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 6px 18px -8px rgba(6, 78, 59, 0.1);
+}
+
+.about-card-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--jade-tint);
+  color: var(--jade-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.about-card h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  color: var(--jade-deep);
+}
+
+.about-card p {
+  margin: 0;
+  color: #475569;
+  font-size: 0.88rem;
+  line-height: 1.55;
 }
