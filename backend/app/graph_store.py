@@ -133,3 +133,59 @@ class Neo4jGraphStore:
         """
         with self.driver.session() as session:
             return [r.data() for r in session.run(query, phone=phone)]
+
+
+    def get_visual_graph(self, phone: str) -> dict:
+        query = """
+        MATCH (u:User {phone: $phone})
+        OPTIONAL MATCH p = (u)-[*1..3]-(m)
+        WITH collect(u) + collect(m) AS raw_nodes,
+        [r IN apoc.coll.flatten(collect(relationships(p))) | r] AS raw_rels
+        RETURN raw_nodes, raw_rels
+        """
+        simple_query = """
+        MATCH (u:User {phone: $phone})
+        OPTIONAL MATCH (u)-[r1]-(n1)
+        OPTIONAL MATCH (n1)-[r2]-(n2)
+        OPTIONAL MATCH (n2)-[r3]-(n3)
+        RETURN u, r1, n1, r2, n2, r3, n3
+        """
+        nodes_map = {}
+        links_map = {}
+
+        def add_node(node):
+            if node is None:
+                return
+            nid = node.element_id
+            if nid in nodes_map:
+                return
+            label = list(node.labels)[0] if node.labels else "Node"
+            props = dict(node)
+            name = (
+                props.get("phone") or
+                props.get("title") or
+                (f"{props.get("key")}: {props.get("value")}" if "key" in props else nid)
+            )
+            nodes_map[nid] = {"id":nid, "label": label, "name": str(name), "props": props}
+
+        def add_rel(rel):
+            if rel is None:
+                return
+            rid = rel.element_id
+            if rid in links_map:
+                return
+            props = dict(rel)
+            links_map[rid] = {
+                "source": rel.start_node.element_id,
+                "target": rel.end_node.element_id,
+                "type": rel.type,
+                "is_current": props.get("is_current", True)
+            }
+
+        with self.driver.session() as session:
+            for rec in session.run(simple_query, phone=phone):
+                for n in (rec["u"], rec["n1"], rec["n2"], rec["n3"]):
+                    add_node(n)
+                for r in (rec["r1"], rec["r2"], rec["r3"]):
+                    add_rel(r)
+        return {"nodes": list(nodes_map.values()), "links": list(links_map.values())}
