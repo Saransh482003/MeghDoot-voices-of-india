@@ -1,0 +1,26 @@
+{
+  "id": "farmer_ward_fee_waiver",
+  "title": "Farmer's Ward Education Fee Waiver & Stipend",
+  "domain": "gov_scheme",
+  "authority": "Department of Higher Education & Agriculture (Mock API Setu)",
+  "source_url": "https://scholarships.gov.in/farmer-ward-waiver",
+  "submission_endpoint": "/api/partner-portal/submit/farmer_ward_fee_waiver",
+  "benefit_summary": "100% university tuition fee waiver plus INR 12,000/year book stipend for children of registered PM-KISAN farmers.",
+  "eligibility_rules": [
+    {
+      "key": "edu.class_12_percent",
+      "op": ">=",
+      "value": 55,
+      "reason": "Student must have at least 55% in Class 12."
+    }
+  ],
+  "fields": [
+    { "key": "user.full_name", "label": "Student Full Name", "type": "string", "required": true },
+    { "key": "user.state", "label": "Home State", "type": "string", "required": true },
+    { "key": "user.father_name", "label": "Father's Full Name", "type": "string", "required": true },
+    { "key": "user.father_phone", "label": "Father's PM-KISAN Phone", "type": "string", "required": true },
+    { "key": "edu.class_12_percent", "label": "Class 12 Percentage", "type": "number", "min": 0, "max": 100, "required": true },
+    { "key": "edu.target_degree", "label": "Course Applied For", "type": "string", "required": true },
+    { "key": "user.aadhaar_last4", "label": "Last 4 Digits of Aadhaar", "type": "string", "pattern": "^\\d{4}$", "required": true }
+  ]
+}

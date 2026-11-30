@@ -1,0 +1,77 @@
+{
+  "id": "pm_kisan_2026",
+  "title": "PM-KISAN Samman Nidhi",
+  "domain": "gov_scheme",
+  "authority": "Ministry of Agriculture & Farmers Welfare (Mock API Setu)",
+  "source_url": "https://pmkisan.gov.in",
+  "submission_endpoint": "/api/partner-portal/submit/pm_kisan_2026",
+  "benefit_summary": "INR 6,000 per year in three equal installments directly to the farmer's bank account.",
+  "eligibility_rules": [
+    {
+      "key": "user.occupation",
+      "op": "==",
+      "value": "Farmer",
+      "reason": "Applicant must be a landholding farmer."
+    },
+    {
+      "key": "agri.land_hectares",
+      "op": "<=",
+      "value": 2.0,
+      "reason": "Cultivable landholding must be 2 hectares or less."
+    },
+    {
+      "key": "user.annual_income",
+      "op": "<=",
+      "value": 250000,
+      "reason": "Annual household income must be INR 2.5 lakh or below."
+    }
+  ],
+  "fields": [
+    {
+      "key": "user.full_name",
+      "label": "Full Name",
+      "type": "string",
+      "required": true
+    },
+    {
+      "key": "user.state",
+      "label": "State",
+      "type": "string",
+      "required": true
+    },
+    {
+      "key": "user.district",
+      "label": "District",
+      "type": "string",
+      "required": true
+    },
+    {
+      "key": "user.occupation",
+      "label": "Occupation",
+      "type": "string",
+      "required": true
+    },
+    {
+      "key": "user.annual_income",
+      "label": "Annual Family Income (INR)",
+      "type": "number",
+      "min": 0,
+      "required": true
+    },
+    {
+      "key": "agri.land_hectares",
+      "label": "Cultivable Land (Hectares)",
+      "type": "number",
+      "min": 0.01,
+      "max": 1000,
+      "required": true
+    },
+    {
+      "key": "user.aadhaar_last4",
+      "label": "Last 4 Digits of Aadhaar",
+      "type": "string",
+      "pattern": "^\\d{4}$",
+      "required": true
+    }
+  ]
+}

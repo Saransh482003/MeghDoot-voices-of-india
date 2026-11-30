@@ -1,0 +1,8 @@
+*.wav
+
+# Backend
+.venv/
+__pycache__/
+.env
+
+# Frontend
