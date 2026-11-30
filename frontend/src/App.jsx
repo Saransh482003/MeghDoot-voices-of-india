@@ -312,7 +312,7 @@ export default function App() {
                       size={16}
                       style={{ verticalAlign: "middle", marginRight: 6 }}
                     />
-                    Submitted! Receipt: <b>{receipt}</b>
+                    Submitted! Receipt: <b>{typeof receipt === "string" ? receipt : receipt.receipt_id}</b>
                   </div>
                 ) : (
                   <button
