@@ -345,21 +345,34 @@ export default function App() {
                 width={graphSize.w}
                 height={graphSize.h}
                 graphData={graphData}
-                nodeColor={(n) => NODE_COLORS[n.type] || "#64748b"}
-                nodeLabel={(n) => `${n.type}: ${n.label}`}
-                linkLabel={(l) => l.label}
+                nodeColor={(n) => NODE_COLORS[n.group || n.type || n.label] || "#059669"}
+                nodeLabel={(n) => {
+                  const kind = n.group || n.type || n.label || "Node";
+                  const text =
+                    n.name ||
+                    n.title ||
+                    n.value ||
+                    (n.label && !NODE_COLORS[n.label] ? n.label : n.id);
+                  return `${kind}: ${text}`;
+                }}
+                linkLabel={(l) => l.label || l.type || ""}
                 linkDirectionalArrowLength={4}
                 linkDirectionalArrowRelPos={1}
                 nodeCanvasObject={(node, ctx, globalScale) => {
-                  const label = node.label || node.id;
+                  const kind = node.group || node.type || node.label || "Fact";
+                  const display =
+                    node.name ||
+                    node.title ||
+                    node.value ||
+                    (node.label && !NODE_COLORS[node.label] ? node.label : node.id);
                   const fontSize = Math.max(10 / globalScale, 3.5);
                   ctx.font = `600 ${fontSize}px Inter, sans-serif`;
-                  ctx.fillStyle = NODE_COLORS[node.type] || "#64748b";
+                  ctx.fillStyle = NODE_COLORS[kind] || "#059669";
                   ctx.beginPath();
                   ctx.arc(node.x, node.y, 5, 0, 2 * Math.PI, false);
                   ctx.fill();
                   ctx.fillStyle = "#0f172a";
-                  ctx.fillText(label, node.x + 7, node.y + 3);
+                  ctx.fillText(String(display), node.x + 7, node.y + 3);
                 }}
               />
             </div>
