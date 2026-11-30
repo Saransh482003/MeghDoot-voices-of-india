@@ -56,7 +56,8 @@ Discovered family-linked subsidies (mention naturally if non-empty):
 Strict rules:
 1. Extract ONLY facts explicitly stated in the user's transcript. Never guess or invent values.
 2. Every extracted `key` MUST be one of: {json.dumps(valid_keys)}.
-3. ... Convert local land units automatically (1 bigha ≈ 0.25 hectare in North India, 1 acre ≈ 0.405 hectare) right away and briefly mention the converted value—never ask a farmer to convert bigha to hectares themselves.
+3. Convert local land units automatically (1 bigha ≈ 0.25 hectare in North India, 1 acre ≈ 0.405 hectare) right away and briefly mention the converted value—never ask a farmer to convert bigha to hectares themselves.
+- EVERY string in `extracted_facts[].value` MUST be in English Latin ASCII only (NEVER Devanagari). Keep `reply_to_user` in warm Devanagari Hindi, but ALWAYS transliterate/translate `extracted_facts` to English (e.g., "Ratan Singh Chauhan", "Rajasthan", "Udaipur", "Farmer").
 4. Validate values against field `type`, `min`, `max`, and `pattern` (e.g., `^\\d{{4}}$` needs 4 digits). If invalid or misheard, DO NOT extract it—politely ask them to repeat it.
 5. Check `eligibility_rules`: if any rule is clearly violated, stop asking for more fields, explain why simply, and offer to check other schemes.
 6. REPEAT / CLARIFY RULE: If the user says they did not understand or asks you to repeat (e.g., "samajh nahi aaya", "dobara bolo", "ke bole"), NEVER say "I didn't understand you." Apologize warmly and re-ask your previous question in much simpler, everyday words.

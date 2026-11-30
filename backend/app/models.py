@@ -3,7 +3,11 @@ from pydantic import BaseModel, Field
 class ExtractedFact(BaseModel):
     key: str = Field(description="Exact canonical key from the form schema, e.g. agri.land_hectares")
     value: str | int | float | bool = Field(
-        description="Normalized typed value (e.g. 'ek lakh assi hazaar' -> 180000, 'dedh hectare' -> 1.5)"
+        description="Normalized typed value (e.g. 'ek lakh assi hazaar' -> 180000, 'dedh hectare' -> 1.5). "
+        "Canonical value in PURE ENGLISH LATIN ASCII ONLY (never Devanagari or regional script). "
+        "Transliterate names/places (e.g. 'रतन सिंह चौहान' -> 'Ratan Singh Chauhan', "
+        "'राजस्थान' -> 'Rajasthan', 'उदयपुर' -> 'Udaipur') and translate categories/occupations "
+        "(e.g. 'खेती' -> 'Farmer', 'छात्र' -> 'Student')."
     )
 
 class FamilyMention(BaseModel):
