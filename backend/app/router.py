@@ -1,57 +1,66 @@
 import os
 import json
 from pathlib import Path
-from pydantic import BaseModel, Field
+from typing import Optional
+from pydantic import BaseModel
 from openai import OpenAI
 from dotenv import load_dotenv
 
 load_dotenv()
 
-client = OpenAI(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=os.getenv("OPENROUTER_API_KEY"),
-)
-
+_client: OpenAI | None = None
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 
-class RouterDecision(BaseModel):
-    schema_id: str | None = Field(
-        default=None,
-        description="Matched schema `id` from available schemas, or null if the user is just browsing/asking what schemes exist.",
-    )
-    reply_if_unmatched: str = Field(
-        default="",
-        description="If schema_id is null, a warm reply in the user's language listing the available schemes and asking which one they want.",
-    )
+
+class RouteResult(BaseModel):
+    schema_id: Optional[str] = None
+    reply_if_unmatched: str = ""
+
+
+def get_llm_client() -> OpenAI:
+    global _client
+    if _client is None:
+        api_key = os.getenv("OPENROUTER_API_KEY")
+        if not api_key:
+            raise RuntimeError("OPENROUTER_API_KEY is not set.")
+        _client = OpenAI(base_url="https://openrouter.ai/api/v1", api_key=api_key)
+    return _client
+
 
 def load_all_schemas() -> dict[str, dict]:
     schemas = {}
-    for path in SCHEMAS_DIR.glob("*.json"):
+    for path in sorted(SCHEMAS_DIR.glob("*.json")):
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
             schemas[data["id"]] = data
     return schemas
 
-def route_to_schema(transcript: str, language_code: str, schemas: dict[str, dict]) -> RouterDecision:
+
+def route_to_schema(transcript: str, language_code: str, schemas: dict) -> RouteResult:
     catalog = [
-        {"id": s["id"], "title": s["title"], "domain": s["domain"]} 
+        {"id": s["id"], "title": s["title"], "authority": s.get("authority", "")}
         for s in schemas.values()
     ]
-    system_prompt = f"""
-You are Kavya, a warm female Indian voice assistant.
-Available forms: {json.dumps(catalog, ensure_ascii=False)}
-User's language: {language_code}
 
-Match the user's request to ONE `schema_id` if they clearly named or implied a scheme or college form.
-If they are just asking what schemes exist or haven't picked one yet, set `schema_id = null` and write a short, friendly spoken reply in `{language_code}` (feminine self-reference, gender-neutral user address, no English acronyms) listing the options and asking which one they'd like to start.
-"""
+    prompt = f"""
+You are Kavya, a polite female Indian voice assistant routing a caller to the right form.
+Caller's detected language: {language_code}
+Available forms:
+{json.dumps(catalog, ensure_ascii=False)}
+
+Rules:
+- If the caller mentions a scheme, scholarship, or university admission matching one of the forms above, return its exact `schema_id` and leave `reply_if_unmatched` empty.
+- If unclear or unmatched, set `schema_id` to null and write a short, warm 1-2 sentence spoken reply in {language_code} (native script, no hyphens/brackets, gender-neutral polite address) listing the available options and asking which one they want.
+""".strip()
+
+    client = get_llm_client()
     response = client.chat.completions.parse(
-        model=os.getenv("OPENROUTER_MODEL"),
+        model=os.getenv("OPENROUTER_MODEL", "google/gemini-2.5-flash"),
         messages=[
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": prompt},
             {"role": "user", "content": transcript},
         ],
-        response_format=RouterDecision,
+        response_format=RouteResult,
         temperature=0.0,
     )
     return response.choices[0].message.parsed

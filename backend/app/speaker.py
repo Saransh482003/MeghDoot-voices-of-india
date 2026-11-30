@@ -5,7 +5,7 @@ from sarvamai import SarvamAI
 
 load_dotenv()
 
-client = SarvamAI(api_subscription_key=os.getenv("SARVAM_API_KEY"))
+_client: SarvamAI | None = None
 
 SUPPORTED_TTS_LANGS = {
     "hi-IN", "en-IN", "bn-IN", "gu-IN", "kn-IN",
@@ -13,11 +13,22 @@ SUPPORTED_TTS_LANGS = {
 }
 
 
+def get_sarvam_client() -> SarvamAI:
+    global _client
+    if _client is None:
+        api_key = os.getenv("SARVAM_API_KEY")
+        if not api_key:
+            raise RuntimeError("SARVAM_API_KEY is not set.")
+        _client = SarvamAI(api_subscription_key=api_key)
+    return _client
+
+
 def synthesize_speech(
     text: str,
     language_code: str = "hi-IN",
     speaker: str = "kavya_hi_conversational",
 ) -> bytes:
+    client = get_sarvam_client()
     lang = language_code if language_code in SUPPORTED_TTS_LANGS else "hi-IN"
     response = client.text_to_speech.convert(
         text=text,

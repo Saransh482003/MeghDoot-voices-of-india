@@ -8,7 +8,6 @@ import {
   Send,
   FileText,
   Code2,
-  ExternalLink,
   User,
 } from "lucide-react";
 import AboutDeveloper from "./AboutDeveloper";
@@ -26,6 +25,7 @@ const NODE_COLORS = {
 export default function App() {
   const [callbackPhone, setCallbackPhone] = useState("+91");
   const [calling, setCalling] = useState(false);
+  const [callError, setCallError] = useState("");
   const [liveCalls, setLiveCalls] = useState([]);
   const [selectedPhone, setSelectedPhone] = useState(null);
   const [schemas, setSchemas] = useState([]);
@@ -85,16 +85,22 @@ export default function App() {
   const triggerCallback = async () => {
     if (!callbackPhone.trim()) return;
     setCalling(true);
+    setCallError("");
     try {
       const res = await fetch(`${API}/twilio/call-me`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: callbackPhone }),
       });
-      if (!res.ok) throw new Error("Callback failed");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(
+          err.detail || "Could not place call. Check Twilio keys & verified numbers."
+        );
+      }
       setSelectedPhone(callbackPhone);
     } catch (e) {
-      alert("Could not place call. Check Twilio Geo Permissions & verified numbers.");
+      setCallError(e.message);
     } finally {
       setCalling(false);
     }
@@ -192,6 +198,22 @@ export default function App() {
                 {calling ? "Dialing..." : "Call Me"}
               </button>
             </div>
+
+            {callError && (
+              <div
+                style={{
+                  background: "#fef3c7",
+                  border: "1px solid #f59e0b",
+                  color: "#92400e",
+                  borderRadius: 10,
+                  padding: "8px 12px",
+                  fontSize: 12.5,
+                  marginBottom: 10,
+                }}
+              >
+                {callError}
+              </div>
+            )}
 
             {liveCalls.length > 1 && (
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>

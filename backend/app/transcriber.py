@@ -4,23 +4,29 @@ from sarvamai import SarvamAI
 
 load_dotenv()
 
-client = SarvamAI(api_subscription_key=os.getenv("SARVAM_API_KEY"))
+_client: SarvamAI | None = None
 
-def transcribe_audio(
-        audio_path: str,
-        language_code: str = "unknown",
-        mode: str = "codemix"
-):
-    """Transcribes Hindi, Hinglish, or any of 22 Indian languages using Sarvam's official SDK."""
+
+def get_sarvam_client() -> SarvamAI:
+    global _client
+    if _client is None:
+        api_key = os.getenv("SARVAM_API_KEY")
+        if not api_key:
+            raise RuntimeError("SARVAM_API_KEY is not set.")
+        _client = SarvamAI(api_subscription_key=api_key)
+    return _client
+
+
+def transcribe_audio(audio_path: str, language_code: str = "unknown") -> dict:
+    client = get_sarvam_client()
     with open(audio_path, "rb") as audio_file:
         response = client.speech_to_text.transcribe(
             file=audio_file,
-            language_code=language_code,
             model="saaras:v4",
-            mode=mode,
+            mode="codemix",
+            language_code=language_code,
         )
-
     return {
-        "transcription": response.transcript,
-        "language_code": response.language_code,
+        "transcription": getattr(response, "transcript", "") or "",
+        "language_code": getattr(response, "language_code", None) or "hi-IN",
     }
