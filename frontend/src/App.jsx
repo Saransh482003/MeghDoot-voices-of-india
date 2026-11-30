@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect } from "react";
 import ForceGraph2D from "react-force-graph-2d";
-import { Phone, PhoneOff, Mic, Square, Sparkles, CheckCircle2, Network, Send, FileText } from "lucide-react";
+import { PhoneCall, Sparkles, CheckCircle2, Network, Send, FileText } from "lucide-react";
 import "./App.css";
 
-const API = "http://localhost:8000";
+// const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API = "https://meghdoot-voices-of-india.onrender.com";
 
 const NODE_COLORS = {
   User: "#2563eb",
@@ -12,24 +13,12 @@ const NODE_COLORS = {
 };
 
 export default function App() {
-  const [phone, setPhone] = useState("+918888888888");
-  const [inCall, setInCall] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const [messages, setMessages] = useState([]);
+  const [callbackPhone, setCallbackPhone] = useState("+91");
+  const [calling, setCalling] = useState(false);
+  const [liveCalls, setLiveCalls] = useState([]);
+  const [selectedPhone, setSelectedPhone] = useState(null);
   const [schemas, setSchemas] = useState([]);
-  const [activeSchema, setActiveSchema] = useState(null);
-  const [profile, setProfile] = useState({});
-  const [familyBenefits, setFamilyBenefits] = useState([]);
-  const [readyToSubmit, setReadyToSubmit] = useState(false);
-  const [receipt, setReceipt] = useState(null);
-  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
   const [graphSize, setGraphSize] = useState({ w: 420, h: 520 });
-
-  const mediaRecorderRef = useRef(null);
-  const chunksRef = useRef([]);
-  const audioRef = useRef(null);
   const graphWrapRef = useRef(null);
 
   useEffect(() => {
@@ -53,119 +42,65 @@ export default function App() {
     return () => window.removeEventListener("resize", updateSize);
   }, []);
 
-  const playBase64Wav = (b64) => {
-    if (!b64) return;
-    if (audioRef.current) audioRef.current.pause();
-    const audio = new Audio(`data:audio/wav;base64,${b64}`);
-    audioRef.current = audio;
-    audio.play().catch(console.error);
-  };
+  // Poll live Twilio calls every 1.5s
+  useEffect(() => {
+    const id = setInterval(async () => {
+      try {
+        const res = await fetch(`${API}/api/calls`);
+        const data = await res.json();
+        const calls = data.calls || [];
+        setLiveCalls(calls);
+        if (!selectedPhone && calls.length > 0) {
+          setSelectedPhone(calls[0].phone);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }, 1500);
+    return () => clearInterval(id);
+  }, [selectedPhone]);
 
-  const applyServerState = (data) => {
-    if (data.active_schema !== undefined) setActiveSchema(data.active_schema);
-    if (data.profile) setProfile(data.profile);
-    if (data.family_benefits) setFamilyBenefits(data.family_benefits);
-    if (data.ready_to_submit !== undefined) setReadyToSubmit(data.ready_to_submit);
-    if (data.submitted_receipt) setReceipt(data.submitted_receipt);
-    if (data.graph) setGraphData(data.graph);
-  };
+  const activeCall = liveCalls.find((c) => c.phone === selectedPhone) || liveCalls[0] || null;
+  const activeSchema = activeCall?.active_schema || null;
+  const profile = activeCall?.profile || {};
+  const familyBenefits = activeCall?.family_benefits || [];
+  const readyToSubmit = activeCall?.ready_to_submit || false;
+  const receipt = activeCall?.submitted_receipt || null;
+  const graphData = activeCall?.graph || { nodes: [], links: [] };
 
-  const startCall = async () => {
-    setBusy(true);
-    setReceipt(null);
-    setMessages([]);
+  const triggerCallback = async () => {
+    if (!callbackPhone.trim()) return;
+    setCalling(true);
     try {
-      const res = await fetch(`${API}/api/session/start`, {
+      const res = await fetch(`${API}/twilio/call-me`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone }),
+        body: JSON.stringify({ phone: callbackPhone }),
       });
-      const data = await res.json();
-      setInCall(true);
-      applyServerState(data);
-      setMessages([{ sender: "Kavya • Meghdoot AI", text: data.greeting, isAi: true }]);
-      playBase64Wav(data.audio_base64);
+      if (!res.ok) throw new Error("Callback failed");
+      setSelectedPhone(callbackPhone);
+    } catch (e) {
+      alert("Could not place call. Check Twilio Geo Permissions & verified numbers.");
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const endCall = () => {
-    if (audioRef.current) audioRef.current.pause();
-    setInCall(false);
-    setRecording(false);
-  };
-
-  const startRecording = async () => {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mr = new MediaRecorder(stream);
-    chunksRef.current = [];
-    mr.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data);
-    mr.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop());
-      const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-      await sendAudioTurn(blob);
-    };
-    mediaRecorderRef.current = mr;
-    mr.start();
-    setRecording(true);
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && recording) {
-      mediaRecorderRef.current.stop();
-      setRecording(false);
-    }
-  };
-
-  const sendAudioTurn = async (blob) => {
-    setBusy(true);
-    try {
-      const form = new FormData();
-      form.append("phone", phone);
-      form.append("audio", blob, "speech.webm");
-
-      const res = await fetch(`${API}/api/session/turn`, { method: "POST", body: form });
-      const data = await res.json();
-
-      if (data.transcript) {
-        setMessages((prev) => [
-          ...prev,
-          { sender: `Caller (${data.language_code})`, text: data.transcript, isAi: false },
-          ...(data.reply_to_user ? [{ sender: "Kavya • Meghdoot AI", text: data.reply_to_user, isAi: true }] : []),
-        ]);
-      }
-      applyServerState(data);
-      playBase64Wav(data.audio_base64);
-      if (data.should_end_session || data.submitted_receipt) {
-        setInCall(false);
-        setRecording(false);
-      }
-    } finally {
-      setBusy(false);
+      setCalling(false);
     }
   };
 
   const switchSchema = async (schemaId) => {
-    setReceipt(null);
-    const res = await fetch(`${API}/api/session/switch-schema`, {
+    if (!activeCall) return;
+    await fetch(`${API}/api/session/switch-schema`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, schema_id: schemaId }),
+      body: JSON.stringify({ phone: activeCall.phone, schema_id: schemaId }),
     });
-    const data = await res.json();
-    applyServerState(data);
   };
 
   const submitForm = async () => {
-    if (!activeSchema) return;
-    const res = await fetch(
-      `${API}/api/partner-portal/submit/${activeSchema.id}?phone=${encodeURIComponent(phone)}`,
+    if (!activeCall || !activeSchema) return;
+    await fetch(
+      `${API}/api/partner-portal/submit/${activeSchema.id}?phone=${encodeURIComponent(activeCall.phone)}`,
       { method: "POST" }
     );
-    const data = await res.json();
-    setReceipt(data.receipt);
-    if (data.graph) setGraphData(data.graph);
   };
 
   return (
@@ -175,18 +110,19 @@ export default function App() {
           <div className="brand-badge">M</div>
           <div>
             <h1>Meghdoot AI</h1>
-            <p>Voice-First DPI Form Bridge & Household Knowledge Graph</p>
+            <p>Live Telephony DPI Form Bridge & Household Knowledge Graph</p>
           </div>
         </div>
 
         <div className="topbar-controls">
-          <span className={`status-pill ${inCall ? "live" : ""}`}>
-            {inCall ? "● Call Connected" : "● Standby"}
+          <span className={`status-pill ${activeCall?.status === "LIVE" ? "live" : ""}`}>
+            {activeCall ? `● ${activeCall.status}: ${activeCall.phone}` : "● Waiting for Calls"}
           </span>
           <select
             className="schema-select"
             value={activeSchema?.id || ""}
             onChange={(e) => e.target.value && switchSchema(e.target.value)}
+            disabled={!activeCall}
           >
             <option value="">Auto-detect scheme from voice...</option>
             {schemas.map((s) => (
@@ -197,64 +133,67 @@ export default function App() {
       </header>
 
       <div className="workspace-grid">
-        {/* Left: Phone Call Simulator */}
+        {/* Left: Call Me Bar + Live Incoming Calls + Transcript */}
         <section className="panel">
           <div className="panel-header">
-            <div className="panel-title"><Phone size={16} color="#2563eb" /> Incoming Voice Line</div>
+            <div className="panel-title">
+              <PhoneCall size={16} color="#2563eb" /> Live Calls ({liveCalls.length})
+            </div>
           </div>
 
           <div className="dial-bar">
             <input
               className="phone-input"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              disabled={inCall}
-              placeholder="+919999999999"
+              value={callbackPhone}
+              onChange={(e) => setCallbackPhone(e.target.value)}
+              placeholder="+9198XXXXXXXX"
             />
-            {!inCall ? (
-              <button className="btn btn-dial" onClick={startCall} disabled={busy}>
-                <Phone size={15} /> Dial
-              </button>
-            ) : (
-              <button className="btn btn-hangup" onClick={endCall}>
-                <PhoneOff size={15} /> End
-              </button>
-            )}
+            <button className="btn btn-dial" onClick={triggerCallback} disabled={calling}>
+              {calling ? "Ringing..." : "Call Me"}
+            </button>
           </div>
 
+          {liveCalls.length > 0 && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+              {liveCalls.map((c) => (
+                <button
+                  key={c.phone}
+                  onClick={() => setSelectedPhone(c.phone)}
+                  className="btn"
+                  style={{
+                    padding: "6px 10px",
+                    fontSize: 12,
+                    background: c.phone === activeCall?.phone ? "#2563eb" : "#f1f5f9",
+                    color: c.phone === activeCall?.phone ? "#ffffff" : "#0f172a",
+                  }}
+                >
+                  {c.phone} ({c.status})
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="transcript-box">
-            {messages.length === 0 && (
+            {!activeCall && (
               <div className="empty-state">
-                Enter a caller phone number and click <b>Dial</b> to start a live Hindi / regional voice session.
+                Enter your verified <b>+91</b> number and click <b>Call Me</b> (or dial the Meghdoot number) to watch the live transcript here.
               </div>
             )}
-            {messages.map((m, i) => (
+            {(activeCall?.messages || []).map((m, i) => (
               <div key={i} className={`msg ${m.isAi ? "msg-ai" : "msg-user"}`}>
                 <div className="msg-sender">{m.sender}</div>
                 <div>{m.text}</div>
               </div>
             ))}
           </div>
-
-          {inCall && (
-            <div className="mic-footer">
-              {!recording ? (
-                <button className="btn btn-mic" onClick={startRecording} disabled={busy}>
-                  <Mic size={17} /> {busy ? "Kavya is thinking..." : "Tap to Speak"}
-                </button>
-              ) : (
-                <button className="btn btn-recording" onClick={stopRecording}>
-                  <Square size={17} /> Stop & Send Speech
-                </button>
-              )}
-            </div>
-          )}
         </section>
 
         {/* Middle: Live Auto-Filling Form */}
         <section className="panel">
           <div className="panel-header">
-            <div className="panel-title"><FileText size={16} color="#2563eb" /> Partner Portal Form (Live Sync)</div>
+            <div className="panel-title">
+              <FileText size={16} color="#2563eb" /> Partner Portal Form (Live Sync)
+            </div>
           </div>
 
           {familyBenefits.length > 0 && (
@@ -294,7 +233,7 @@ export default function App() {
                       <input
                         readOnly
                         value={filled ? String(val) : ""}
-                        placeholder="Waiting for voice input..."
+                        placeholder="Waiting for caller..."
                         className={`field-input ${filled ? "filled" : ""}`}
                       />
                     </div>
@@ -317,7 +256,7 @@ export default function App() {
             </>
           ) : (
             <div className="empty-state">
-              Dial Meghdoot AI and speak in Hindi—the matching scheme or university form will load and auto-fill here in real time.
+              Once the caller states which scheme or university form they need, it loads and fills here in real time.
             </div>
           )}
         </section>
@@ -325,7 +264,9 @@ export default function App() {
         {/* Right: Live Neo4j Knowledge Graph */}
         <section className="panel">
           <div className="panel-header">
-            <div className="panel-title"><Network size={16} color="#2563eb" /> Live Household Knowledge Graph</div>
+            <div className="panel-title">
+              <Network size={16} color="#2563eb" /> Live Household Knowledge Graph
+            </div>
             <div className="legend">
               <span style={{ color: "#2563eb" }}>● User</span>
               <span style={{ color: "#10b981" }}>● Fact</span>

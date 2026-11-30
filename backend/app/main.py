@@ -4,6 +4,9 @@ import base64
 import tempfile
 from pathlib import Path
 import httpx
+import asyncio
+import traceback
+from urllib.parse import quote
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -182,6 +185,16 @@ def trigger_callback(req: CallbackRequest, request: Request):
     phone = normalize_phone(req.phone)
     base_url = get_public_base_url(request)
 
+    # Immediately show the call on the dashboard while the phone is ringing
+    SESSIONS[phone] = {
+        "status": "RINGING",
+        "schema_id": None,
+        "language_code": "unknown",
+        "last_ai_reply": "",
+        "messages": [{"sender": "System", "text": f"Dialing {phone}... Answer & press 1 on trial account.", "isAi": True}],
+        "submitted_receipt": None,
+    }
+
     twilio_client = TwilioClient(
         os.getenv("TWILIO_ACCOUNT_SID"),
         os.getenv("TWILIO_AUTH_TOKEN"),
@@ -189,7 +202,7 @@ def trigger_callback(req: CallbackRequest, request: Request):
     call = twilio_client.calls.create(
         to=phone,
         from_=os.getenv("TWILIO_PHONE_NUMBER"),
-        url=f"{base_url}/twilio/voice?caller_phone={phone}",
+        url=f"{base_url}/twilio/voice?caller_phone={quote(phone)}",
         method="POST",
     )
     return {"status": "ringing", "call_sid": call.sid, "phone": phone}
@@ -198,25 +211,33 @@ def trigger_callback(req: CallbackRequest, request: Request):
 @app.post("/twilio/voice")
 async def twilio_incoming_call(request: Request):
     """Handles both inbound calls and outbound /twilio/call-me callbacks."""
-    form = await request.form()
-    raw_phone = request.query_params.get("caller_phone") or form.get("From", "+910000000000")
-    phone = normalize_phone(raw_phone)
-    base_url = get_public_base_url(request)
+    try:
+        form = await request.form()
+        raw_phone = request.query_params.get("caller_phone") or form.get("From", "+910000000000")
+        phone = normalize_phone(raw_phone)
+        base_url = get_public_base_url(request)
 
-    profile = graph.get_active_profile(phone)
-    greeting = build_greeting(profile)
-    SESSIONS[phone] = new_session_dict(greeting)
+        profile = graph.get_active_profile(phone)
+        greeting = build_greeting(profile)
+        SESSIONS[phone] = new_session_dict(greeting)
 
-    wav_name = save_tts_file(greeting, "hi-IN")
-    vr = VoiceResponse()
-    vr.play(f"{base_url}/audio/{wav_name}")
-    vr.record(
-        action=f"{base_url}/twilio/turn?phone={phone}",
-        method="POST",
-        timeout=2,
-        play_beep=True,
-    )
-    return Response(content=str(vr), media_type="application/xml")
+        wav_name = save_tts_file(greeting, "hi-IN")
+        vr = VoiceResponse()
+        vr.play(f"{base_url}/audio/{wav_name}")
+        vr.record(
+            action=f"{base_url}/twilio/turn?phone={quote(phone)}",
+            method="POST",
+            timeout=2,
+            max_length=25,
+            trim="trim-silence",
+            play_beep=True,
+        )
+        return Response(content=str(vr), media_type="application/xml")
+    except Exception as e:
+        traceback.print_exc()
+        vr = VoiceResponse()
+        vr.say("Sorry, Meghdoot AI hit a temporary server error. Please try again.")
+        return Response(content=str(vr), media_type="application/xml")
 
 
 @app.post("/twilio/turn")
@@ -226,18 +247,31 @@ async def twilio_voice_turn(request: Request, phone: str):
     form = await request.form()
     recording_url = form.get("RecordingUrl")
     base_url = get_public_base_url(request)
-
     sess = SESSIONS.setdefault(phone, new_session_dict(""))
 
-    async with httpx.AsyncClient() as http:
-        r = await http.get(
-            f"{recording_url}.wav",
-            auth=(os.getenv("TWILIO_ACCOUNT_SID"), os.getenv("TWILIO_AUTH_TOKEN")),
-            follow_redirects=True,
-        )
+    vr = VoiceResponse()
+    if not recording_url:
+        wav_name = save_tts_file("माफ़ कीजिए, आवाज़ नहीं मिली। कृपया दोबारा बोलिए।", "hi-IN")
+        vr.play(f"{base_url}/audio/{wav_name}")
+        vr.record(action=f"{base_url}/twilio/turn?phone={quote(phone)}", method="POST", timeout=2, max_length=25, trim="trim-silence", play_beep=True)
+        return Response(content=str(vr), media_type="application/xml")
+
+    # Retry up to 3 times in case Twilio hasn't finished writing the WAV yet
+    audio_bytes = b""
+    async with httpx.AsyncClient(timeout=20.0) as http:
+        for _ in range(3):
+            r = await http.get(
+                f"{recording_url}.wav",
+                auth=(os.getenv("TWILIO_ACCOUNT_SID"), os.getenv("TWILIO_AUTH_TOKEN")),
+                follow_redirects=True,
+            )
+            if r.status_code == 200 and r.content:
+                audio_bytes = r.content
+                break
+            await asyncio.sleep(0.5)
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
-        tmp.write(r.content)
+        tmp.write(audio_bytes)
         tmp_path = tmp.name
 
     try:
@@ -252,11 +286,10 @@ async def twilio_voice_turn(request: Request, phone: str):
         sess["language_code"] = detected_lang
     active_lang = sess["language_code"] if sess["language_code"] != "unknown" else detected_lang
 
-    vr = VoiceResponse()
     if not transcript:
         wav_name = save_tts_file("माफ़ कीजिए, आवाज़ साफ नहीं आई। कृपया दोबारा बोलिए।", active_lang)
         vr.play(f"{base_url}/audio/{wav_name}")
-        vr.record(action=f"{base_url}/twilio/turn?phone={phone}", method="POST", timeout=2, play_beep=True)
+        vr.record(action=f"{base_url}/twilio/turn?phone={quote(phone)}", method="POST", timeout=2, max_length=25, trim="trim-silence", play_beep=True)
         return Response(content=str(vr), media_type="application/xml")
 
     sess["messages"].append({"sender": f"Caller ({active_lang})", "text": transcript, "isAi": False})
@@ -270,7 +303,7 @@ async def twilio_voice_turn(request: Request, phone: str):
             sess["messages"].append({"sender": "Kavya • Meghdoot AI", "text": reply_text, "isAi": True})
             wav_name = save_tts_file(reply_text, active_lang)
             vr.play(f"{base_url}/audio/{wav_name}")
-            vr.record(action=f"{base_url}/twilio/turn?phone={phone}", method="POST", timeout=2, play_beep=True)
+            vr.record(action=f"{base_url}/twilio/turn?phone={quote(phone)}", method="POST", timeout=2, max_length=25, trim="trim-silence", play_beep=True)
             return Response(content=str(vr), media_type="application/xml")
         sess["schema_id"] = route.schema_id
 
@@ -321,6 +354,6 @@ async def twilio_voice_turn(request: Request, phone: str):
         sess["status"] = "COMPLETED"
         vr.hangup()
     else:
-        vr.record(action=f"{base_url}/twilio/turn?phone={phone}", method="POST", timeout=2, play_beep=True)
+        vr.record(action=f"{base_url}/twilio/turn?phone={quote(phone)}", method="POST", timeout=2, max_length=25, trim="trim-silence", play_beep=True)
 
     return Response(content=str(vr), media_type="application/xml")
