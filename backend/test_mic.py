@@ -1,5 +1,3 @@
-import sounddevice as sd
-from scipy.io.wavfile import write
 from app.transcriber import transcribe_audio
 
 SAMPLE_RATE = 16000

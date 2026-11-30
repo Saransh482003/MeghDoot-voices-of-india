@@ -1,6 +1,5 @@
 import json
 import numpy as np
-import sounddevice as sd
 from scipy.io.wavfile import write
 from app.transcriber import transcribe_audio
 from app.extractor import load_schema, extract_form_fields
